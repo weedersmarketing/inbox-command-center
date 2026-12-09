@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marketing Inbox Command Center</title>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F4F6F9;font-family:Roboto,Arial,sans-serif;color:#1C2A4D}
+button{font-family:inherit;cursor:pointer;border:0}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #609636;outline-offset:2px}
+.hdr{background:#273E81;color:#fff;padding:28px 32px 56px;border-radius:0 0 36px 36px}
+.wrap{max-width:1280px;margin:0 auto}
+.main{max-width:1280px;margin:-32px auto 0;padding:0 24px 40px;display:flex;flex-direction:column;gap:20px}
+.card{background:#fff;border-radius:22px;padding:20px 24px;box-shadow:0 8px 28px rgba(39,62,129,.10)}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#B9D58F}
+h1{margin:6px 0;font-size:34px;font-weight:900;line-height:1.1}
+h2{margin:0;font-size:18px;font-weight:700}
+.muted{color:#55657A;font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:14px}
+.pill{border-radius:999px;padding:10px 16px;font-size:13px;font-weight:700;min-height:44px}
+.navy{background:#273E81;color:#fff}.soft{background:#E6EAF4;color:#273E81}.green{background:#4A7A28;color:#fff}.lgreen{background:#E8F2DA;color:#3A6420}
+.tile{background:#fff;border-radius:22px;padding:16px 20px;box-shadow:0 8px 28px rgba(39,62,129,.10);display:flex;flex-direction:column;gap:2px;text-align:left;min-width:170px;flex:1 1 170px}
+.tile .n{font-size:36px;font-weight:900;line-height:1.1}
+.who{border-radius:18px;padding:14px 18px;display:flex;flex-direction:column;gap:2px;text-align:left;min-width:190px;flex:1 1 190px}
+.mail{background:#fff;border-radius:20px;padding:16px 18px;box-shadow:0 4px 18px rgba(39,62,129,.08);display:flex;flex-direction:column;gap:8px;border-left:6px solid #273E81}
+.tag{display:inline-block;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;background:#E6EAF4;color:#273E81}
+.tag.g{background:#E8F2DA;color:#3A6420}.tag.o{background:#FFF1DC;color:#8A5200}
+.flash{background:#E8F2DA;color:#2F5219;border-radius:18px;padding:14px 18px;font-size:14px;font-weight:700}
+.err{background:#FDE8E8;color:#8A1C1C;border-radius:18px;padding:14px 18px;font-size:14px;font-weight:700}
+textarea,input[type=text],input[type=password],select{width:100%;font:inherit;font-size:14px;border:2px solid #D7DEF0;border-radius:14px;padding:10px 12px;color:#1C2A4D}
+textarea{min-height:140px;resize:vertical}
+.body{white-space:pre-wrap;font-size:14px;line-height:1.55;background:#F4F6F9;border-radius:14px;padding:14px 16px;max-height:340px;overflow:auto}
+.cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.login{max-width:420px;margin:80px auto;display:flex;flex-direction:column;gap:14px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const CATS = {reply:'Needs a reply',task:'Has a task',question:'Question',approval:'Needs approval',fyi:'FYI only',promo:'Promotional','Internal team':'Internal team'};
+const PRI = ['High','Medium','Low'];
+let S = {tok:null, data:null, tab:'queue', box:'all', cat:'all', who:'all', open:null, flash:'', err:'', reply:null, form:null, noteDraft:'', busy:false, drive:[], pending:0};
+
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+const API_URL = 'https://script.google.com/macros/s/AKfycbxHCVo07P5N36vJNuMppIDnvBKYRpzakZFRlMhdO6A0fAHdMxLIuPGhoPeilSs0T0Fi/exec';
+function call(fn, ...args){
+  if (typeof google !== 'undefined' && google.script && google.script.run){
+    return new Promise((res, rej)=>{
+      google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...args);
+    });
+  }
+  return fetch(API_URL, { method:'POST', credentials:'omit', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({fn:fn, args:args}) })
+    .then(r=>r.json())
+    .then(j=>{ if(!j.ok) throw new Error(j.error||'Request failed'); return j.result; });
+}
+function loadTok(){ try{ return JSON.parse(localStorage.getItem('icc-tok')||'null'); }catch(e){ return null; } }
+function saveTok(t){ try{ localStorage.setItem('icc-tok', JSON.stringify(t)); }catch(e){} }
+function ago(ts){
+  const m = Math.round((Date.now()-ts)/60000);
+  if (m < 1) return 'just now'; if (m < 60) return m+' min ago';
+  const h = Math.round(m/60); if (h < 24) return h+' hr ago';
+  return Math.round(h/24)+' days ago';
+}
+function isLogin(e){ return /LOGIN/.test(String(e && e.message || e)); }
+
+async function boot(){
+  S.tok = loadTok();
+  if (S.tok){ try{ await refresh(); return; }catch(e){ if(!isLogin(e)) S.err = String(e.message||e); S.tok=null; } }
+  renderLogin();
+}
+async function refresh(keep){
+  S.data = await call('api_state', S.tok);
+  S.busy = false;
+  render();
+}
+function renderLogin(msg){
+  document.getElementById('app').innerHTML = '<div class="login card"><div><div class="eyebrow" style="color:#4A7A28">Weeders Digest Marketing</div><h1 style="color:#273E81;font-size:28px">Inbox Command Center</h1><div class="muted">Pick your name and enter your passcode. This browser remembers you.</div></div>'+
+  (msg?'<div class="err">'+esc(msg)+'</div>':'')+
+  '<select id="ln"><option>Jake</option><option>Adam</option><option>Griffin</option></select><input type="password" id="lp" placeholder="Passcode" autocomplete="current-password"><button class="pill navy" id="lgo">Sign in</button></div>';
+  const go = async ()=>{
+    const t = {name:document.getElementById('ln').value, pass:document.getElementById('lp').value};
+    try{ await call('api_login', t); S.tok=t; saveTok(t); await refresh(); }catch(e){ renderLogin('That passcode did not match. Try again.'); }
+  };
+  document.getElementById('lgo').onclick = go;
+  document.getElementById('lp').onkeydown = e=>{ if(e.key==='Enter') go(); };
+}
+
+/* ---------- derived ---------- */
+function groups(){
+  const items = S.data.items;
+  const byBox = x => S.box==='all' || x.boxes.indexOf(S.box)>=0;
+  const nonFilt = items.filter(x=>x.status!=='filtered' && byBox(x));
+  const open = x => x.status==='new' || x.status==='claimed';
+  const internal = x => x.cat==='Internal team';
+  return {
+    queue: nonFilt.filter(x=>open(x) && !internal(x)),
+    action: nonFilt.filter(x=>x.status==='action'),
+    internal: nonFilt.filter(x=>internal(x) && (open(x)||x.status==='action')),
+    noact: nonFilt.filter(x=>x.status==='noact'),
+    filtered: items.filter(x=>x.status==='filtered' && byBox(x)),
+    done: nonFilt.filter(x=>x.status==='done'),
+    all: nonFilt.filter(x=>x.status!=='done' && x.status!=='noact')
+  };
+}
+function whoFilter(list){
+  const w = S.who, P = S.data.people;
+  if (w==='all') return list;
+  if (w==='none') return list.filter(x=>x.status==='new');
+  if (w==='readnone') return list.filter(x=>x.status==='new' && x.read);
+  if (w==='prog') return list.filter(x=>x.status==='claimed');
+  return list.filter(x=>x.owner===w);
+}
+
+/* ---------- render ---------- */
+function render(){
+  const d = S.data, g = groups(), P = d.people, me = d.me;
+  const openAll = d.items.filter(x=>x.status==='new'||x.status==='claimed'||x.status==='action');
+  const unclaimed = d.items.filter(x=>x.status==='new' && x.cat!=='Internal team');
+  const prog = d.items.filter(x=>x.status==='claimed');
+  const act = d.items.filter(x=>x.status==='action');
+  const readNobody = d.items.filter(x=>x.status==='new' && x.read && x.cat!=='Internal team');
+  const sorted = d.items.filter(x=>x.status==='filtered'||x.status==='noact');
+  const tab = S.tab;
+  let list = g[tab] || [];
+  if (tab==='queue' || tab==='action') list = whoFilter(list);
+  if (S.cat!=='all' && (tab==='queue'||tab==='all')) list = list.filter(x=>x.cat===S.cat);
+  const asks = d.items.filter(x=>x.ask && x.status==='new');
+  const tabs = [['queue','Needs a human'],['action','Action needed'],['internal','Internal team'],['noact','FYI and no action'],['filtered','Filtered out'],['done','Closed'],['all','All in queue']];
+
+  let h = '<div class="hdr"><div class="wrap row" style="justify-content:space-between;align-items:flex-end"><div><div class="eyebrow">Weeders Digest Marketing</div><h1>Inbox Command Center</h1><div style="font-size:15px;color:#D7DEF0">Two mailboxes, one queue. Only emails that need a person show up here.</div></div>'+
+   '<div class="btns" style="align-items:center"><span style="font-size:13px;color:#D7DEF0">Working as <b style="color:#fff">'+esc(me)+'</b></span><button class="pill" style="background:rgba(255,255,255,.16);color:#fff" data-a="sync">'+(S.busy?'Checking...':'Check for new email')+'</button><button class="pill" style="background:rgba(255,255,255,.16);color:#fff" data-a="logout">Switch person</button></div></div></div>';
+  h += '<div class="main">';
+  if (!d.outlookReady) h += '<div class="card" style="background:#FFF8E8"><b>Outlook is not connected yet.</b> <span class="muted">Only the Gmail marketing mailbox is showing right now. Outlook mail will appear here once its flow is turned on.</span></div>';
+  if (S.err) h += '<div class="err">'+esc(S.err)+'</div>';
+  h += '<div class="row">'+
+   tile(unclaimed.length,'Unclaimed','Nobody owns these yet','#B3261E','none')+
+   tile(prog.length,'In progress','Claimed, being handled','#273E81','prog')+
+   tile(act.length,'Action needed','Needs the team','#8A5200','tab:action')+
+   tile(readNobody.length,'Read, nobody owns it','Opened in the mailbox, no claim','#B3261E','readnone')+
+   tile(sorted.length,'Sorted out','Filtered or no action','#4A7A28','tab:noact')+'</div>';
+  h += '<div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Who has what</h2><span class="muted">Open emails each person has claimed. Click a card to see only theirs.</span></div><div class="row" style="margin-top:12px">'+
+   P.map(p=>{
+     const mine = openAll.filter(x=>x.owner===p), a = mine.filter(x=>x.status==='action').length;
+     const on = S.who===p;
+     return '<button class="who" style="background:'+(on?'#273E81':'#F4F6F9')+';color:'+(on?'#fff':'#1C2A4D')+'" data-a="who" data-v="'+p+'"><span style="font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase">'+p+'</span><span style="font-size:34px;font-weight:900;line-height:1.1">'+mine.length+'</span><span style="font-size:13px;font-weight:700">open emails</span><span style="font-size:12px;opacity:.85">'+(mine.length-a)+' in progress, '+a+' action needed</span></button>';
+   }).join('')+'</div></div>';
+  if (asks.length) h += '<div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Where should these go?</h2><span class="muted">Your answer becomes a rule, so it asks less next time.</span></div>'+
+   asks.slice(0,4).map(a=>'<div class="row" style="justify-content:space-between;align-items:center;background:#F4F6F9;border-radius:16px;padding:12px 16px;margin-top:10px"><div><b>'+esc(a.fromName)+'</b><div class="muted">'+esc(a.subject)+'</div></div><div class="btns"><button class="pill navy" data-a="rule" data-id="'+esc(a.id)+'" data-v="filter">File it away</button><button class="pill lgreen" data-a="rule" data-id="'+esc(a.id)+'" data-v="queue">Show in my queue</button></div></div>').join('')+'</div>';
+  h += '<div class="row" style="justify-content:space-between;align-items:center"><div class="btns">'+tabs.map(t=>'<button class="pill '+(tab===t[0]?'navy':'soft')+'" data-a="tab" data-v="'+t[0]+'">'+t[1]+' ('+((t[0]==='queue'||t[0]==='action')?whoFilter(g[t[0]]).length:g[t[0]].length)+')</button>').join('')+'</div>'+
+   '<div class="btns">'+[['all','Both inboxes'],['Gmail','Gmail'],['Outlook','Outlook']].map(b=>'<button class="pill '+(S.box===b[0]?'green':'soft')+'" data-a="box" data-v="'+b[0]+'">'+b[1]+'</button>').join('')+'</div></div>';
+  if (tab==='queue'||tab==='all') h += '<div class="btns">'+[['all','All categories']].concat(Object.keys(CATS).filter(k=>k!=='Internal team').map(k=>[k,CATS[k]])).map(c=>'<button class="pill '+(S.cat===c[0]?'green':'lgreen')+'" style="min-height:36px;padding:6px 14px" data-a="cat" data-v="'+c[0]+'">'+c[1]+'</button>').join('')+'</div>';
+  if ((tab==='queue'||tab==='action') && S.who!=='all') h += '<div class="card" style="background:#EEF3FB;display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap"><b>'+whoText()+'</b><button class="pill soft" data-a="who" data-v="all">Show everyone</button></div>';
+  h += '<div class="cols"><div style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:14px">';
+  if (S.flash) h += '<div class="flash">'+esc(S.flash)+'</div>';
+  const op = S.open && d.items.filter(x=>x.id===S.open)[0];
+  if (op) h += detail(op);
+  if (tab==='filtered' && list.length) h += '<div class="card" style="display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap"><span class="muted">These were filed away by your rules. Nothing here needs a person.</span><button class="pill navy" data-a="clearFiltered">Mark all as read and move to Closed</button></div>';
+  h += list.length ? list.map(card).join('') : '<div class="card muted">Nothing here right now.</div>';
+  h += '</div><div style="flex:1 1 300px;min-width:280px;display:flex;flex-direction:column;gap:14px">'+side()+'</div></div></div>';
+  document.getElementById('app').innerHTML = h;
+  bind();
+}
+function tile(n,l,note,c,pick){
+  return '<button class="tile" data-a="tile" data-v="'+pick+'"><span class="n" style="color:'+c+'">'+n+'</span><b style="font-size:14px;color:#1B2D63">'+l+'</b><span class="muted" style="font-size:12px">'+note+'</span><b style="font-size:12px;color:#273E81">See them</b></button>';
+}
+function whoText(){
+  const w=S.who; if(w==='none')return 'Showing only unclaimed emails'; if(w==='readnone')return 'Showing emails that were read but never claimed'; if(w==='prog')return 'Showing emails someone has claimed and is working on'; return 'Showing only '+w+'\'s emails';
+}
+function card(x){
+  const own = x.owner ? '<span class="tag g">'+esc(x.owner)+' has this</span>' : '<span class="tag o">Unclaimed</span>';
+  const boxes = x.boxes.map(b=>'<span class="tag">'+b+'</span>').join(' ');
+  const a = (t,l,c,extra)=>'<button class="pill '+(c||'soft')+'" data-a="'+t+'" data-id="'+esc(x.id)+'"'+(extra||'')+'>'+l+'</button>';
+  let h = '<div class="mail"><div class="row" style="justify-content:space-between;gap:8px"><div><b style="font-size:16px">'+esc(x.subject||'(no subject)')+'</b><div class="muted">'+esc(x.fromName)+' · '+ago(x.received)+(x.hasAtt?' · attachment':'')+'</div></div><div class="btns" style="align-items:flex-start">'+boxes+' <span class="tag">'+esc(CATS[x.cat]||x.cat)+'</span> '+own+'</div></div>'+
+   '<div class="muted" style="font-size:14px;color:#1C2A4D">'+esc(x.preview)+'</div>';
+  if (x.notes.length) h += '<div class="muted" style="background:#F4F6F9;border-radius:12px;padding:8px 12px"><b>'+esc(x.notes[x.notes.length-1].who)+':</b> '+esc(x.notes[x.notes.length-1].text)+(x.notes.length>1?' ('+x.notes.length+' notes)':'')+'</div>';
+  if (x.repliedBy) h += '<div class="muted">Replied by '+esc(x.repliedBy)+'.</div>';
+  h += '<div class="btns">'+a('open','Open email','navy');
+  if (x.status==='filtered') h += a('rule','Show this sender in my queue','lgreen',' data-v="queue"');
+  else if (x.status==='done'||x.status==='noact') h += a('status','Reopen','soft',' data-v="new"');
+  else {
+    if (!x.owner || x.status==='new') h += a('claim','Claim','green');
+    h += a('status','Needs action','soft',' data-v="action"')+a('status','Done','soft',' data-v="done"')+a('status','No action needed','soft',' data-v="noact"');
+    if (x.owner && x.status!=='new') h += a('release','Release','soft');
+  }
+  return h+'</div></div>';
+}
+function detail(x){
+  const d=S.data;
+  const files = (S.reply&&S.reply.id===x.id)? S.reply : null;
+  let h = '<div class="card" style="padding:0;overflow:hidden;box-shadow:0 12px 36px rgba(39,62,129,.18)"><div style="background:#273E81;color:#fff;padding:16px 22px" class="row"><div style="flex:1"><div class="eyebrow">'+x.boxes.join(' + ')+' marketing mailbox</div><div style="font-size:19px;font-weight:700">'+esc(x.subject)+'</div></div><button class="pill" style="background:rgba(255,255,255,.16);color:#fff" data-a="close">Close</button></div><div style="padding:20px 22px;display:flex;flex-direction:column;gap:14px">'+
+   '<div class="muted"><b style="color:#1C2A4D">From</b> '+esc(x.fromName)+' &lt;'+esc(x.fromEmail)+'&gt; · <b style="color:#1C2A4D">Received</b> '+new Date(x.received).toLocaleString()+' · <b style="color:#1C2A4D">Sorted as</b> '+esc(CATS[x.cat]||x.cat)+'</div>'+
+   (x.cc?'<div class="muted"><b style="color:#1C2A4D">Also on this email</b> '+esc(x.cc)+'</div>':'')+
+   (x.hasAtt?'<div class="muted"><b style="color:#1C2A4D">Attachments</b> '+esc(x.att||'yes (open the original to see them)')+'</div>':'')+
+   '<div class="body">'+esc(x.body)+'</div>';
+  h += '<div><b>Move to</b><div class="btns" style="margin-top:6px">'+Object.keys(CATS).map(k=>'<button class="pill '+(x.cat===k?'green':'soft')+'" style="min-height:36px;padding:6px 14px" data-a="category" data-id="'+esc(x.id)+'" data-v="'+esc(k)+'">'+CATS[k]+'</button>').join('')+'</div></div>';
+  h += '<div><b>Assign to</b><div class="btns" style="margin-top:6px">'+d.people.map(p=>'<button class="pill '+(x.owner===p?'green':'soft')+'" style="min-height:36px;padding:6px 14px" data-a="assign" data-id="'+esc(x.id)+'" data-v="'+p+'">'+p+'</button>').join('')+'</div></div>';
+  h += '<div class="btns"><button class="pill navy" data-a="openReply" data-id="'+esc(x.id)+'">Reply</button>'+(x.cc?'<button class="pill navy" data-a="openReply" data-id="'+esc(x.id)+'" data-v="all">Reply all</button>':'')+'<button class="pill soft" data-a="claim" data-id="'+esc(x.id)+'">Claim</button><button class="pill soft" data-a="status" data-id="'+esc(x.id)+'" data-v="done">Done</button><button class="pill soft" data-a="status" data-id="'+esc(x.id)+'" data-v="noact">No action needed</button><button class="pill lgreen" data-a="openForm" data-id="'+esc(x.id)+'">Add to priority list</button></div>';
+  if (x.draft && !files) h += '<div class="muted" style="background:#FFF8E8;border-radius:12px;padding:8px 12px">Draft saved by '+esc(x.draft.by)+'. Click Reply to continue it.</div>';
+  // team notes
+  h += '<div style="border-top:1px solid #E6EAF4;padding-top:12px"><b>Team notes</b> <span class="muted">Only the team sees these. They are not part of the email.</span>'+
+    x.notes.map(n=>'<div style="background:#F4F6F9;border-radius:12px;padding:8px 12px;margin-top:6px"><b>'+esc(n.who)+'</b> <span class="muted">'+ago(n.ts)+'</span><div>'+esc(n.text)+'</div></div>').join('')+
+    '<div class="row" style="margin-top:8px;flex-wrap:nowrap"><input type="text" id="noteBox" placeholder="Add a note..." value="'+esc(S.noteDraft)+'"><button class="pill navy" data-a="note" data-id="'+esc(x.id)+'">Add note</button></div></div>';
+  if (S.form && S.form.id===x.id) h += formHtml(x);
+  if (files) h += replyHtml(x, files);
+  return h+'</div></div>';
+}
+function formHtml(x){
+  const f=S.form, d=S.data;
+  return '<div style="background:#F4F6F9;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px"><b>Add to the priority list (Stage: Needs Discussion)</b>'+
+   '<input type="text" id="fTitle" value="'+esc(f.title)+'"><textarea id="fDesc" style="min-height:90px">'+esc(f.desc)+'</textarea>'+
+   '<div class="btns"><span class="muted" style="align-self:center">Owner</span>'+d.people.concat(['Marketing']).map(p=>'<button class="pill '+(f.owner===p?'green':'soft')+'" style="min-height:36px;padding:6px 14px" data-a="fOwner" data-v="'+p+'">'+p+'</button>').join('')+'</div>'+
+   '<div class="btns"><span class="muted" style="align-self:center">Priority</span>'+PRI.map(p=>'<button class="pill '+(f.priority===p?'green':'soft')+'" style="min-height:36px;padding:6px 14px" data-a="fPri" data-v="'+p+'">'+p+'</button>').join('')+'<button class="pill '+(f.meeting?'green':'soft')+'" style="min-height:36px;padding:6px 14px" data-a="fMeet">Discuss at the meeting: '+(f.meeting?'Yes':'No')+'</button></div>'+
+   '<div class="btns"><button class="pill navy" data-a="fSave" data-id="'+esc(x.id)+'">Add to priority list</button><button class="pill soft" data-a="fCancel">Cancel</button></div></div>';
+}
+function replyHtml(x, r){
+  const me = S.data.me;
+  const to = r.all ? [x.fromName].concat(String(x.cc||'').split(',').map(s=>s.trim()).filter(Boolean)).join(', ') : x.fromName;
+  return '<div style="background:#F4F6F9;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px"><b>Reply'+(r.all?' all':'')+' as '+esc(me)+'</b>'+
+   '<div class="muted">To: '+esc(to)+'. Sent from the '+esc(x.boxes[0])+' marketing mailbox'+(x.boxes[0]==='Outlook'?' (goes out within a couple of minutes)':'')+'. Signed '+esc(me)+'.</div>'+
+   '<textarea id="repBox" placeholder="Type your reply. Type @ and part of a file name to link a Drive file.">'+esc(r.text)+'</textarea><div id="driveHits"></div>'+
+   '<div class="btns" id="fileChips">'+r.files.map((f,i)=>'<span class="tag g">'+esc(f.name)+' ('+Math.max(1,Math.round(f.size/1024))+' KB) <a href="#" data-a="rmFile" data-v="'+i+'" style="color:#8A1C1C">Remove</a></span>').join('')+'</div>'+
+   '<div class="muted">Drive links only open for people who already have access to the file. Sending does not change sharing.</div>'+
+   '<div class="btns"><button class="pill green" data-a="send" data-id="'+esc(x.id)+'">Send and mark done</button><button class="pill soft" data-a="draft" data-id="'+esc(x.id)+'">Save draft</button><button class="pill soft" data-a="suggest" data-id="'+esc(x.id)+'">Suggest a reply</button><label class="pill soft" style="cursor:pointer;display:inline-flex;align-items:center">Attach a file<input type="file" id="fileIn" multiple style="display:none"></label><button class="pill soft" data-a="startDrive">Link a Drive file</button><button class="pill soft" data-a="cancelReply">Cancel</button></div></div>';
+}
+function side(){
+  const d=S.data;
+  return '<div class="card"><h2>Who touched what</h2><div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;font-size:13px">'+(d.log.length?d.log.slice(0,12).map(l=>'<div><b>'+esc(l.who)+'</b> '+esc(l.action)+(l.detail?' <span class="muted">'+esc(l.detail)+'</span>':'')+' <span class="muted">· '+ago(l.ts)+'</span></div>').join(''):'<span class="muted">Nothing yet.</span>')+'</div></div>'+
+   '<div class="card"><h2>What it has learned</h2><div class="muted" style="margin:4px 0 8px">Rules for senders. Undo any you disagree with.</div>'+d.rules.map(r=>'<div class="row" style="justify-content:space-between;align-items:center;gap:6px;font-size:13px;margin-bottom:6px"><span><b>'+esc(r.match)+'</b> <span class="muted">'+(r.action==='filter'?'filed away':r.action==='internal'?'internal team':'shown in queue')+(r.by&&r.by!=='starter'?' · '+esc(r.by):'')+'</span></span>'+(r.by&&r.by!=='starter'?'<button class="pill soft" style="min-height:32px;padding:4px 12px" data-a="undoRule" data-v="'+esc(r.id)+'">Undo</button>':'')+'</div>').join('')+'</div>'+
+   '<div class="card"><h2>Connected mailboxes</h2><div style="font-size:13px;margin-top:8px"><span class="tag g">Gmail</span> weeders.marketing@gmail.com, checked every 10 minutes<br><br><span class="tag '+(d.outlookReady?'g':'o')+'">Outlook</span> '+(d.outlookReady?'connected through Power Automate':'not connected yet')+'</div></div>';
+}
+
+/* ---------- events ---------- */
+function bind(){
+  document.querySelectorAll('[data-a]').forEach(el=>{ el.onclick = ev=>{ ev.preventDefault(); handle(el.dataset.a, el.dataset.id, el.dataset.v); }; });
+  const nb=document.getElementById('noteBox'); if(nb){ nb.oninput=()=>{S.noteDraft=nb.value;}; nb.onkeydown=e=>{ if(e.key==='Enter') handle('note', S.open); }; }
+  const rb=document.getElementById('repBox'); if(rb){ rb.oninput=()=>{ S.reply.text=rb.value; driveCheck(rb); }; }
+  ['fTitle','fDesc'].forEach(k=>{ const e=document.getElementById(k); if(e) e.oninput=()=>{ S.form[k==='fTitle'?'title':'desc']=e.value; }; });
+  const fi=document.getElementById('fileIn'); if(fi) fi.onchange=()=>addFiles(fi);
+}
+let driveTimer=null;
+function driveCheck(rb){
+  const m = rb.value.slice(0, rb.selectionStart).match(/(^|\s)@([^@\n]{0,40})$/);
+  const box=document.getElementById('driveHits'); if(!box) return;
+  if(!m || !m[2].trim()){ box.innerHTML = m?'<div class="muted">Keep typing the file name...</div>':''; return; }
+  clearTimeout(driveTimer);
+  driveTimer=setTimeout(async()=>{
+    try{
+      const hits = await call('api_driveSearch', S.tok, m[2].trim());
+      S.drive=hits;
+      box.innerHTML = hits.length? hits.map((f,i)=>'<button class="pill lgreen" style="display:block;margin:4px 0;text-align:left" data-pick="'+i+'">'+esc(f.name)+'</button>').join('') : '<div class="muted">No Drive file matches "'+esc(m[2])+'".</div>';
+      box.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{
+        const f=S.drive[b.dataset.pick]; const pos=rb.selectionStart; const before=rb.value.slice(0,pos).replace(/@[^@\n]{0,40}$/,'');
+        rb.value = before + f.name + ': ' + f.url + ' ' + rb.value.slice(pos); S.reply.text=rb.value; S.reply.links=(S.reply.links||0)+1; box.innerHTML='';
+      });
+    }catch(e){ box.innerHTML='<div class="muted">Could not search Drive right now.</div>'; }
+  }, 350);
+}
+function addFiles(fi){
+  const arr=Array.from(fi.files); let pending=arr.length; if(!pending) return;
+  arr.forEach(f=>{
+    if(f.size>10*1024*1024){ S.flash='"'+f.name+'" is over 10 MB. Link it from Drive instead.'; pending--; if(!pending) render(); return; }
+    const r=new FileReader();
+    r.onload=()=>{ S.reply.files.push({name:f.name,size:f.size,type:f.type,data:String(r.result).split(',')[1]}); pending--; if(!pending){ S.reply.text=(document.getElementById('repBox')||{}).value||S.reply.text; render(); } };
+    r.readAsDataURL(f);
+  });
+}
+function applyLocal(a){
+  const items=S.data.items, x=items.filter(i=>i.id===a.id)[0], me=S.data.me;
+  switch(a.type){
+    case 'claim': if(!x) return null; x.status='claimed'; x.owner=me; x.read=true; return 'Claimed. It now shows under '+me+' and in the mailbox as read.';
+    case 'release': if(!x) return null; x.status='new'; x.owner=''; return 'Released. It is unclaimed again.';
+    case 'assign': if(!x) return null; x.owner=a.person; if(x.status==='new') x.status='claimed'; return 'Assigned to '+a.person+'.';
+    case 'status': if(!x) return null; x.status=a.status; if(a.status==='done'||a.status==='noact'){ x.read=true; x.owner=''; } if(a.status==='action'&&!x.owner) x.owner=me; return a.status==='action'?'Moved to the Action needed tab. Use Add note to say what is needed.':'Done. Marked read in the mailbox.';
+    case 'category': if(!x) return null; x.cat=a.cat; return 'Moved.';
+    case 'note': { const t=String(a.text||'').trim(); if(!t) return 'Type a note first, then add it.'; x.notes.push({who:me,ts:Date.now(),text:t}); return 'Note added. The whole team can see it.'; }
+    case 'rule': { if(!x) return null; const dom=String(x.fromEmail).split('@')[1]||x.fromEmail; items.forEach(i=>{ if(String(i.fromEmail).toLowerCase().indexOf(dom.toLowerCase())>=0 && i.status==='new'){ if(a.action==='filter') i.status='filtered'; i.ask=false; } }); x.ask=false; return a.action==='filter'?'Got it. Email from '+dom+' will be filed away from now on.':'Got it. Email from '+dom+' will show in the queue.'; }
+    case 'undoRule': S.data.rules=S.data.rules.filter(r=>r.id!==a.ruleId); return 'Rule removed.';
+    case 'clearFiltered': items.forEach(i=>{ if(i.status==='filtered'){ i.status='done'; i.read=true; } }); return 'Filtered emails marked read and moved to Closed.';
+  }
+  return null;
+}
+function quietRefresh(){
+  if (S.pending>0 || !S.tok) return;
+  const ae=document.activeElement;
+  const typing = ae && (ae.tagName==='TEXTAREA' || (ae.tagName==='INPUT' && ae.type==='text' && ae.value));
+  call('api_state',S.tok).then(d=>{ if(S.pending===0 && !typing && !S.reply && !S.form){ S.data=d; render(); } }).catch(()=>{});
+}
+async function run(a){
+  S.err=''; S.flash='';
+  const local = applyLocal(a);
+  const emptyNote = a.type==='note' && !String(a.text||'').trim();
+  if (emptyNote){ S.flash=local; render(); return; }
+  const optimistic = local!==null;
+  S.flash = optimistic ? local : 'Working on it...';
+  render();
+  if (optimistic) S.pending++;
+  try{
+    const res = await call('api_act', S.tok, a);
+    if (optimistic){ S.pending--; if(S.pending===0) setTimeout(quietRefresh, 1500); return; }
+    S.flash = (res && res.flash) || '';
+    await refresh();
+  }catch(e){
+    if (optimistic) S.pending--;
+    if(isLogin(e)){ S.tok=null; renderLogin('Please sign in again.'); return; }
+    S.err=String(e.message||e).replace(/^Error:\s*/,'');
+    S.flash='';
+    await refresh();
+  }
+}
+async function handle(act, id, v){
+  const x = S.data.items.filter(i=>i.id===id)[0];
+  switch(act){
+    case 'logout': try{localStorage.removeItem('icc-tok');}catch(e){} S.tok=null; return renderLogin();
+    case 'sync': S.busy=true; render(); try{ await call('api_sync', S.tok); }catch(e){} return refresh();
+    case 'tab': S.tab=v; S.flash=''; if(v!=='queue'&&v!=='action') S.who='all'; return render();
+    case 'box': S.box=v; return render();
+    case 'cat': S.cat=v; return render();
+    case 'who': S.who = (S.who===v||v==='all')?'all':v; S.tab='queue'; S.flash=''; return render();
+    case 'tile': if(v.indexOf('tab:')===0){ S.tab=v.slice(4); S.who='all'; } else { S.tab='queue'; S.who=v; } S.flash=''; return render();
+    case 'open': S.open=id; S.reply=null; S.form=null; S.flash=''; S.noteDraft=''; render(); window.scrollTo({top:document.body.scrollHeight>2000?500:300,behavior:'smooth'}); return;
+    case 'close': S.open=null; S.reply=null; S.form=null; return render();
+    case 'claim': return run({type:'claim',id:id});
+    case 'release': return run({type:'release',id:id});
+    case 'status': return run({type:'status',id:id,status:v});
+    case 'assign': return run({type:'assign',id:id,person:v});
+    case 'category': return run({type:'category',id:id,cat:v});
+    case 'rule': return run({type:'rule',id:id,action:v});
+    case 'undoRule': return run({type:'undoRule',ruleId:v});
+    case 'clearFiltered': return run({type:'clearFiltered'});
+    case 'note': { const t=(document.getElementById('noteBox')||{}).value||S.noteDraft; S.noteDraft=''; return run({type:'note',id:S.open||id,text:t}); }
+    case 'openReply': S.open=id; S.form=null; S.reply={id:id,text:(x.draft&&x.draft.text)||'',all:v==='all',files:[],links:0}; return render();
+    case 'cancelReply': S.reply=null; return render();
+    case 'startDrive': { const rb=document.getElementById('repBox'); rb.value=rb.value+(rb.value&&!/\s$/.test(rb.value)?' ':'')+'@'; S.reply.text=rb.value; rb.focus(); return; }
+    case 'rmFile': S.reply.files.splice(Number(v),1); S.reply.text=(document.getElementById('repBox')||{}).value||S.reply.text; return render();
+    case 'suggest': { const t = x.cat==='reply'?'Hi,\n\nThanks for reaching out. We would be glad to help. Can you tell us a little more about what you need and where you are located?\n\nThank you,':'Hi,\n\nThanks for your email. We are looking into this and will get back to you soon.\n\nThank you,'; S.reply.text=t; return render(); }
+    case 'send': case 'draft': { const text=(document.getElementById('repBox')||{}).value||''; S.reply.text=text; const r=S.reply; return run({type:'reply',id:id,text:text,all:r.all,files:r.files,send:act==='send'}).then(()=>{ if(act==='send'&&!S.err&&!/^Type a reply/.test(S.flash)) S.reply=null; render(); }); }
+    case 'openForm': S.open=id; S.reply=null; S.form={id:id,title:x.subject,desc:(x.preview||'')+' (from '+x.fromName+')',owner:S.data.me,priority:'Medium',meeting:true}; return render();
+    case 'fOwner': S.form.owner=v; return render();
+    case 'fPri': S.form.priority=v; return render();
+    case 'fMeet': S.form.meeting=!S.form.meeting; return render();
+    case 'fCancel': S.form=null; return render();
+    case 'fSave': { const f=S.form; return run({type:'priority',id:id,title:f.title,desc:f.desc,owner:f.owner,priority:f.priority,meeting:f.meeting}).then(()=>{ if(!S.err) S.form=null; render(); }); }
+  }
+}
+boot();
+setInterval(()=>{ if(S.tok && S.data && !document.hidden) quietRefresh(); }, 120000);
+</script>
+</body>
+</html>
